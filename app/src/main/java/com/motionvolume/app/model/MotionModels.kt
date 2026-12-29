@@ -19,7 +19,7 @@ enum class MotionPreset(
         responsiveness = 0.55f
     ),
     SMOOTH_FLOOR(
-        label = "Smooth Floor",
+        label = "Smooth",
         description = "High sensitivity for quiet/smooth floors",
         sensitivity = 0.85f,
         responsiveness = 0.72f

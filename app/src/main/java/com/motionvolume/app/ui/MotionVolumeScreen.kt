@@ -26,6 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RangeSlider
@@ -74,7 +77,6 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MotionVolumeScreen(
     settings: AppSettings,
@@ -100,6 +102,7 @@ fun MotionVolumeScreen(
 ) {
     val activeHeadphones = if (state.isRunning) state.headphoneStatus else liveHeadphones
     var showBluetoothDialog by remember { mutableStateOf(false) }
+    var showInfoDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -107,10 +110,13 @@ fun MotionVolumeScreen(
             .background(AppColors.Background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        HeaderRow(headphoneStatus = activeHeadphones)
+        HeaderRow(
+            headphoneStatus = activeHeadphones,
+            onOpenInfo = { showInfoDialog = true }
+        )
 
         LiveStatusCard(
             state = state,
@@ -119,7 +125,7 @@ fun MotionVolumeScreen(
             onToggleService = onToggleService
         )
 
-        PresetRow(
+        SegmentedPresetBar(
             settings = settings,
             onSelectPreset = onSelectPreset
         )
@@ -128,8 +134,7 @@ fun MotionVolumeScreen(
             settings = settings,
             onVolumeRangeChange = onVolumeRangeChange,
             onSensitivityChange = onSensitivityChange,
-            onResponsivenessChange = onResponsivenessChange,
-            modifier = Modifier.weight(1f, fill = false)
+            onResponsivenessChange = onResponsivenessChange
         )
 
         CompactOptionsCard(
@@ -143,6 +148,10 @@ fun MotionVolumeScreen(
             onHeadphonesOnlyChange = onHeadphonesOnlyChange,
             onKeepAwakeChange = onKeepAwakeChange
         )
+    }
+
+    if (showInfoDialog) {
+        AppGuideDialog(onDismiss = { showInfoDialog = false })
     }
 
     if (showBluetoothDialog) {
@@ -163,7 +172,10 @@ fun MotionVolumeScreen(
 }
 
 @Composable
-private fun HeaderRow(headphoneStatus: HeadphoneStatus) {
+private fun HeaderRow(
+    headphoneStatus: HeadphoneStatus,
+    onOpenInfo: () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -172,46 +184,70 @@ private fun HeaderRow(headphoneStatus: HeadphoneStatus) {
         Text(
             text = "MotionVolume",
             color = AppColors.TextPrimary,
-            fontSize = 20.sp,
+            fontSize = 21.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.4).sp
         )
 
-        val badgeBg = if (headphoneStatus.connected) AppColors.EmeraldDark else AppColors.SurfaceElevated
-        val badgeDot = if (headphoneStatus.connected) AppColors.Emerald else AppColors.TextSecondary
-        val badgeText = if (headphoneStatus.connected) {
-            headphoneStatus.deviceName.take(20)
-        } else {
-            "No Headphones"
-        }
-
-        Surface(
-            color = badgeBg,
-            shape = RoundedCornerShape(999.dp),
-            border = BorderStroke(
-                1.dp,
-                if (headphoneStatus.connected) AppColors.Emerald.copy(alpha = 0.45f) else AppColors.Border
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            val badgeBg = if (headphoneStatus.connected) AppColors.EmeraldDark else AppColors.Surface
+            val badgeDot = if (headphoneStatus.connected) AppColors.Emerald else AppColors.TextSecondary
+            val badgeText = if (headphoneStatus.connected) {
+                headphoneStatus.deviceName.take(18)
+            } else {
+                "No Headphones"
+            }
+
+            Surface(
+                color = badgeBg,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (headphoneStatus.connected) AppColors.Emerald.copy(alpha = 0.45f) else AppColors.Border
+                )
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(badgeDot)
-                )
-                Text(
-                    text = badgeText,
-                    color = AppColors.TextPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(badgeDot)
+                    )
+                    Text(
+                        text = badgeText,
+                        color = AppColors.TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onOpenInfo),
+                color = AppColors.Surface,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, AppColors.Border)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "App Guide & Info",
+                        tint = AppColors.Sky,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }
@@ -257,7 +293,7 @@ private fun LiveStatusCard(
         colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
         border = BorderStroke(
             width = 1.dp,
-            color = if (state.isRunning) phaseColor.copy(alpha = 0.45f) else AppColors.Border
+            color = if (state.isRunning) phaseColor.copy(alpha = 0.5f) else AppColors.Border
         )
     ) {
         Column(
@@ -269,14 +305,25 @@ private fun LiveStatusCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = phaseLabel,
-                        color = phaseColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.7.sp
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(phaseColor)
+                        )
+                        Text(
+                            text = phaseLabel,
+                            color = phaseColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp
+                        )
+                    }
                     Row(verticalAlignment = Alignment.Bottom) {
                         val displayVol = if (state.isRunning) {
                             state.currentVolumePercent
@@ -286,51 +333,62 @@ private fun LiveStatusCard(
                         Text(
                             text = "$displayVol%",
                             color = AppColors.TextPrimary,
-                            fontSize = 32.sp,
+                            fontSize = 34.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = if (state.isRunning) {
                                 "step ${state.currentVolumeIndex}/${state.maxVolumeIndex}"
                             } else {
-                                "${settings.safeMinPercent}%–${settings.safeMaxPercent}%"
+                                "target ${settings.safeMinPercent}%–${settings.safeMaxPercent}%"
                             },
                             color = AppColors.TextSecondary,
                             fontSize = 12.sp,
-                            modifier = Modifier.padding(bottom = 5.dp)
+                            modifier = Modifier.padding(bottom = 6.dp)
                         )
                     }
                 }
 
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "MOTION",
-                        color = AppColors.TextSecondary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.6.sp
-                    )
-                    Row(verticalAlignment = Alignment.Bottom) {
+                // Live accelerometer telemetry pill
+                Surface(
+                    color = AppColors.SurfaceElevated,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, AppColors.Border)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.End
+                    ) {
                         Text(
-                            text = String.format(Locale.US, "%.2f", state.rmsAccelMs2),
-                            color = AppColors.TextPrimary,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = "m/s²",
+                            text = "MOTION",
                             color = AppColors.TextSecondary,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(bottom = 2.dp)
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp
                         )
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = String.format(Locale.US, "%.2f", state.rmsAccelMs2),
+                                color = AppColors.TextPrimary,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "m/s²",
+                                color = AppColors.TextSecondary,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
                     }
                 }
             }
 
+            // Live Motion Bar
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(
                     modifier = Modifier
@@ -399,50 +457,55 @@ private fun LiveStatusCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PresetRow(
+private fun SegmentedPresetBar(
     settings: AppSettings,
     onSelectPreset: (MotionPreset) -> Unit
 ) {
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 34.dp) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = AppColors.Surface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, AppColors.Border)
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             MotionPreset.entries.forEach { preset ->
                 val selected =
                     abs(settings.sensitivity - preset.sensitivity) < 0.02f &&
                         abs(settings.responsiveness - preset.responsiveness) < 0.02f
-                FilterChip(
-                    selected = selected,
-                    onClick = { onSelectPreset(preset) },
-                    label = {
-                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(
+                            if (selected) AppColors.AmberDark else Color.Transparent
+                        )
+                        .clickable { onSelectPreset(preset) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = Color.Transparent,
+                        shape = RoundedCornerShape(9.dp),
+                        border = if (selected) BorderStroke(1.dp, AppColors.Amber.copy(alpha = 0.7f)) else null
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Text(
                                 text = preset.label,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) AppColors.Amber else AppColors.TextSecondary,
                                 fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1
                             )
                         }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = AppColors.Surface,
-                        labelColor = AppColors.TextSecondary,
-                        selectedContainerColor = AppColors.AmberDark,
-                        selectedLabelColor = AppColors.Amber
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = selected,
-                        borderColor = AppColors.Border,
-                        selectedBorderColor = AppColors.Amber
-                    )
-                )
+                    }
+                }
             }
         }
     }
@@ -454,145 +517,156 @@ private fun UnifiedTuningCard(
     settings: AppSettings,
     onVolumeRangeChange: (Int, Int) -> Unit,
     onSensitivityChange: (Float) -> Unit,
-    onResponsivenessChange: (Float) -> Unit,
-    modifier: Modifier = Modifier
+    onResponsivenessChange: (Float) -> Unit
 ) {
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
         border = BorderStroke(1.dp, AppColors.Border)
     ) {
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 30.dp) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 28.dp) {
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // 1. Volume Range
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Volume Range",
-                        color = AppColors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SliderHeaderRow(
+                        title = "Volume Range",
+                        valueText = "${settings.safeMinPercent}% → ${settings.safeMaxPercent}%",
+                        accentColor = AppColors.Amber
                     )
-                    Text(
-                        text = "Stopped ${settings.safeMinPercent}% → Moving ${settings.safeMaxPercent}%",
-                        color = AppColors.Amber,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
+                    RangeSlider(
+                        value = settings.safeMinPercent.toFloat()..settings.safeMaxPercent.toFloat(),
+                        onValueChange = { range ->
+                            val minV = (range.start / 5f).roundToInt() * 5
+                            val maxV = (range.endInclusive / 5f).roundToInt() * 5
+                            onVolumeRangeChange(
+                                minV.coerceIn(0, 95),
+                                maxV.coerceIn(minV.coerceIn(0, 95), 100)
+                            )
+                        },
+                        valueRange = 0f..100f,
+                        modifier = Modifier.height(28.dp),
+                        colors = SliderDefaults.colors(
+                            thumbColor = AppColors.Amber,
+                            activeTrackColor = AppColors.Amber,
+                            inactiveTrackColor = AppColors.SurfaceElevated
+                        )
+                    )
+                    SliderEndpointsRow(
+                        leftLabel = "Stopped (${settings.safeMinPercent}%)",
+                        rightLabel = "Moving (${settings.safeMaxPercent}%)"
                     )
                 }
-                RangeSlider(
-                    value = settings.safeMinPercent.toFloat()..settings.safeMaxPercent.toFloat(),
-                    onValueChange = { range ->
-                        val minV = (range.start / 5f).roundToInt() * 5
-                        val maxV = (range.endInclusive / 5f).roundToInt() * 5
-                        onVolumeRangeChange(
-                            minV.coerceIn(0, 95),
-                            maxV.coerceIn(minV.coerceIn(0, 95), 100)
-                        )
-                    },
-                    valueRange = 0f..100f,
-                    modifier = Modifier.height(30.dp),
-                    colors = SliderDefaults.colors(
-                        thumbColor = AppColors.Amber,
-                        activeTrackColor = AppColors.Amber,
-                        inactiveTrackColor = AppColors.SurfaceElevated
-                    )
-                )
 
                 HorizontalDivider(color = AppColors.Border.copy(alpha = 0.7f))
 
                 // 2. Motion Sensitivity
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Motion Sensitivity",
-                        color = AppColors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SliderHeaderRow(
+                        title = "Motion Sensitivity",
+                        valueText = "${(settings.sensitivity * 100).roundToInt()}%",
+                        accentColor = AppColors.Sky
                     )
-                    Text(
-                        text = "${(settings.sensitivity * 100).roundToInt()}%",
-                        color = AppColors.Sky,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
+                    Slider(
+                        value = settings.sensitivity,
+                        onValueChange = onSensitivityChange,
+                        valueRange = 0.05f..1.0f,
+                        modifier = Modifier.height(28.dp),
+                        colors = SliderDefaults.colors(
+                            thumbColor = AppColors.Sky,
+                            activeTrackColor = AppColors.Sky,
+                            inactiveTrackColor = AppColors.SurfaceElevated
+                        )
                     )
-                }
-                Slider(
-                    value = settings.sensitivity,
-                    onValueChange = onSensitivityChange,
-                    valueRange = 0.05f..1.0f,
-                    modifier = Modifier.height(30.dp),
-                    colors = SliderDefaults.colors(
-                        thumbColor = AppColors.Sky,
-                        activeTrackColor = AppColors.Sky,
-                        inactiveTrackColor = AppColors.SurfaceElevated
+                    SliderEndpointsRow(
+                        leftLabel = "Bumpy / Mounted",
+                        rightLabel = "Smooth / Pocket"
                     )
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Bumpy / Mounted", color = AppColors.TextSecondary, fontSize = 10.sp)
-                    Text("Smooth / Pocket", color = AppColors.TextSecondary, fontSize = 10.sp)
                 }
 
                 HorizontalDivider(color = AppColors.Border.copy(alpha = 0.7f))
 
                 // 3. Drop-off Speed
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Drop-off Speed",
-                        color = AppColors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = when {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SliderHeaderRow(
+                        title = "Drop-off Speed",
+                        valueText = when {
                             settings.responsiveness >= 0.72f -> "Snappy"
                             settings.responsiveness <= 0.35f -> "Smooth"
                             else -> "Balanced"
                         },
-                        color = AppColors.Sky,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                        accentColor = AppColors.Sky
                     )
-                }
-                Slider(
-                    value = settings.responsiveness,
-                    onValueChange = onResponsivenessChange,
-                    valueRange = 0.05f..1.0f,
-                    modifier = Modifier.height(30.dp),
-                    colors = SliderDefaults.colors(
-                        thumbColor = AppColors.Sky,
-                        activeTrackColor = AppColors.Sky,
-                        inactiveTrackColor = AppColors.SurfaceElevated
+                    Slider(
+                        value = settings.responsiveness,
+                        onValueChange = onResponsivenessChange,
+                        valueRange = 0.05f..1.0f,
+                        modifier = Modifier.height(28.dp),
+                        colors = SliderDefaults.colors(
+                            thumbColor = AppColors.Sky,
+                            activeTrackColor = AppColors.Sky,
+                            inactiveTrackColor = AppColors.SurfaceElevated
+                        )
                     )
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Steady Hold", color = AppColors.TextSecondary, fontSize = 10.sp)
-                    Text("Instant Drop", color = AppColors.TextSecondary, fontSize = 10.sp)
+                    SliderEndpointsRow(
+                        leftLabel = "Steady Hold",
+                        rightLabel = "Instant Drop"
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SliderHeaderRow(
+    title: String,
+    valueText: String,
+    accentColor: Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = AppColors.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+        Surface(
+            color = AppColors.SurfaceElevated,
+            shape = RoundedCornerShape(6.dp)
+        ) {
+            Text(
+                text = valueText,
+                color = accentColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SliderEndpointsRow(
+    leftLabel: String,
+    rightLabel: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(text = leftLabel, color = AppColors.TextSecondary, fontSize = 10.sp)
+        Text(text = rightLabel, color = AppColors.TextSecondary, fontSize = 10.sp)
     }
 }
 
@@ -613,15 +687,18 @@ private fun CompactOptionsCard(
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            // Row 1: Bluetooth Auto-Start + Configure button
+            // Row 1: Bluetooth Auto-Start + Devices button + Switch
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
                     Text(
                         text = "BT Auto-Start",
                         color = AppColors.TextPrimary,
@@ -629,10 +706,10 @@ private fun CompactOptionsCard(
                         fontWeight = FontWeight.SemiBold
                     )
                     val summary = when {
-                        !settings.autoStartOnBluetooth -> "Off"
+                        !settings.autoStartOnBluetooth -> "Off • Tap Devices to pick"
                         settings.autoStartAnyAudioDevice -> "Any BT headphones"
-                        settings.autoStartDeviceAddresses.isEmpty() -> "Pick headphones"
-                        else -> "${settings.autoStartDeviceAddresses.size} device(s) selected"
+                        settings.autoStartDeviceAddresses.isEmpty() -> "No device selected"
+                        else -> "${settings.autoStartDeviceAddresses.size} headset(s) selected"
                     }
                     Text(
                         text = if (settings.autoStartOnBluetooth && !isBatteryUnrestricted) {
@@ -659,7 +736,7 @@ private fun CompactOptionsCard(
                         if (settings.autoStartOnBluetooth) AppColors.Sky.copy(alpha = 0.6f) else AppColors.Border
                     ),
                     modifier = Modifier
-                        .padding(end = 8.dp)
+                        .padding(end = 6.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onConfigureBluetooth)
                 ) {
@@ -743,11 +820,130 @@ private fun CompactTogglePill(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Box(
+            Text(
+                text = if (checked) "ON" else "OFF",
+                color = if (checked) AppColors.Amber else AppColors.TextSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppGuideDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface,
+        titleContentColor = AppColors.TextPrimary,
+        textContentColor = AppColors.TextSecondary,
+        title = {
+            Column {
+                Text(
+                    text = "MotionVolume Guide",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.TextPrimary
+                )
+                Text(
+                    text = "What each control does",
+                    fontSize = 12.sp,
+                    color = AppColors.TextSecondary
+                )
+            }
+        },
+        text = {
+            Column(
                 modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (checked) AppColors.Amber else AppColors.Border)
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                GuideItem(
+                    title = "Live Meter & Motion (m/s²)",
+                    accent = AppColors.Emerald,
+                    body = "Shows your current headphone volume, Android volume step, and live linear acceleration / vibration energy. As you roll on the pallet mover, the bar fills and smoothly raises your headphone volume."
+                )
+                GuideItem(
+                    title = "Presets (Pocket • Mounted • Smooth)",
+                    accent = AppColors.Amber,
+                    body = "One-tap tuning for how you carry your phone:\n• Pocket — balanced for carrying your phone in a pocket.\n• Mounted — lower sensitivity for higher vibration directly on equipment.\n• Smooth — higher sensitivity for quieter, smoother warehouse floors."
+                )
+                GuideItem(
+                    title = "Volume Range",
+                    accent = AppColors.Amber,
+                    body = "Left handle sets your quiet/stopped volume. Right handle sets the max volume reached while driving at full motion."
+                )
+                GuideItem(
+                    title = "Motion Sensitivity",
+                    accent = AppColors.Sky,
+                    body = "Controls how much movement is needed to reach max volume. Turn up if your phone is in a cushioned pocket or on smooth floors; turn down if bumpy floors max out volume too easily."
+                )
+                GuideItem(
+                    title = "Drop-off Speed",
+                    accent = AppColors.Sky,
+                    body = "Controls how quickly volume glides back down when you slow or stop. Steady Hold prevents volume pumping across brief smooth patches; Instant Drop lowers volume right away when stopping."
+                )
+                GuideItem(
+                    title = "BT Auto-Start & Devices",
+                    accent = AppColors.Sky,
+                    body = "Automatically starts MotionVolume when your Bluetooth headphones connect (and can auto-stop when they disconnect). Tap Devices to pick specific paired headsets or open Battery settings for silent background launch."
+                )
+                GuideItem(
+                    title = "Headphones Only",
+                    accent = AppColors.Amber,
+                    body = "Safety guard that pauses adjustment whenever headphones are disconnected so your phone speaker never blasts unexpectedly."
+                )
+                GuideItem(
+                    title = "Pocket Wake",
+                    accent = AppColors.Amber,
+                    body = "Keeps the accelerometer active while your screen is locked in your pocket. Automatically releases when stopped or when headphones disconnect."
+                )
+                GuideItem(
+                    title = "Quick Settings Tile",
+                    accent = AppColors.Emerald,
+                    body = "Pull down your Android notification shade, tap Edit, and add the \"Motion Vol\" tile to toggle MotionVolume on/off with one tap."
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Got it", color = AppColors.Amber, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun GuideItem(
+    title: String,
+    accent: Color,
+    body: String
+) {
+    Surface(
+        color = AppColors.SurfaceElevated,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, AppColors.Border)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = title,
+                color = accent,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = body,
+                color = AppColors.TextPrimary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
             )
         }
     }
