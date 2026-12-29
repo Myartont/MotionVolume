@@ -35,6 +35,7 @@ data class PairedBluetoothDevice(
 data class AppSettings(
     val minVolumePercent: Int = 35,
     val maxVolumePercent: Int = 80,
+    val audioBoostEnabled: Boolean = false,
     val sensitivity: Float = MotionPreset.PALLET_POCKET.sensitivity,
     val responsiveness: Float = MotionPreset.PALLET_POCKET.responsiveness,
     val headphonesOnly: Boolean = true,
@@ -44,8 +45,13 @@ data class AppSettings(
     val autoStartAnyAudioDevice: Boolean = true,
     val autoStartDeviceAddresses: Set<String> = emptySet()
 ) {
+    val maxVolumeLimit: Int get() = if (audioBoostEnabled) MAX_BOOST_PERCENT else 100
     val safeMinPercent: Int get() = minVolumePercent.coerceIn(0, 100)
-    val safeMaxPercent: Int get() = maxVolumePercent.coerceIn(safeMinPercent, 100)
+    val safeMaxPercent: Int get() = maxVolumePercent.coerceIn(safeMinPercent, maxVolumeLimit)
+
+    companion object {
+        const val MAX_BOOST_PERCENT = 200
+    }
 }
 
 enum class MotionPhase {
@@ -71,6 +77,8 @@ data class ServiceState(
     val rmsAccelMs2: Float = 0f,          // Filtered linear acceleration RMS (m/s^2)
     val currentVolumeIndex: Int = 0,
     val maxVolumeIndex: Int = 15,
+    val currentBoostMb: Int = 0,          // Active LoudnessEnhancer boost in millibels (0..1000)
+    val boostSupported: Boolean = true,
     val targetVolumePercent: Int = 35,
     val headphoneStatus: HeadphoneStatus = HeadphoneStatus(),
     val usingLinearSensor: Boolean = true
@@ -79,4 +87,11 @@ data class ServiceState(
         get() = if (maxVolumeIndex > 0) {
             ((currentVolumeIndex.toFloat() / maxVolumeIndex.toFloat()) * 100f).toInt().coerceIn(0, 100)
         } else 0
+
+    val effectiveVolumePercent: Int
+        get() = if (currentBoostMb > 0) {
+            (100 + (currentBoostMb / 10)).coerceIn(100, AppSettings.MAX_BOOST_PERCENT)
+        } else {
+            currentVolumePercent
+        }
 }

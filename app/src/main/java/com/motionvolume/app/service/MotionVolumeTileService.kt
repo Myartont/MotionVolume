@@ -41,9 +41,9 @@ class MotionVolumeTileService : TileService() {
             tile.subtitle = when {
                 !active -> "Off"
                 state.phase == MotionPhase.WAITING_FOR_HEADPHONES -> "Waiting"
-                state.phase == MotionPhase.MOVING -> "Moving • ${state.currentVolumePercent}%"
-                state.phase == MotionPhase.SLOWING -> "Slowing • ${state.currentVolumePercent}%"
-                else -> "Ready • ${state.currentVolumePercent}%"
+                state.phase == MotionPhase.MOVING -> "Moving • ${state.effectiveVolumePercent}%"
+                state.phase == MotionPhase.SLOWING -> "Slowing • ${state.effectiveVolumePercent}%"
+                else -> "Ready • ${state.effectiveVolumePercent}%"
             }
         }
         tile.updateTile()

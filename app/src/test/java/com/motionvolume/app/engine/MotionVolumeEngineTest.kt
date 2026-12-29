@@ -193,4 +193,94 @@ class MotionVolumeEngineTest {
             currentVol <= 6
         )
     }
+
+    @Test
+    fun audioBoostEngagesOnlyAfterHardwareMaxAndDropsToZeroWhenStopping() {
+        val engine = MotionVolumeEngine()
+        val boostSettings = defaultSettings.copy(
+            minVolumePercent = 40,
+            maxVolumePercent = 160,
+            audioBoostEnabled = true
+        )
+        var currentVol = 6 // 40% of 15
+        var currentBoostMb = 0
+        var tNs = 1_000_000_000L
+        val stepNs = 40_000_000L
+
+        // Drive at full motion for 4 seconds
+        var boostEngagedBeforeMaxHw = false
+        repeat(100) { i ->
+            val vibe = (2.5 * sin(i * 1.1)).toFloat()
+            val res = engine.processSample(
+                x = vibe,
+                y = 0.8f,
+                z = (1.0 * sin(i * 1.7)).toFloat(),
+                timestampNanos = tNs,
+                includesGravity = false,
+                settings = boostSettings,
+                maxStreamIndex = maxStreamIdx,
+                currentStreamIndex = currentVol
+            )
+            if (res.shouldUpdateVolume) currentVol = res.targetVolumeIndex
+            if (res.shouldUpdateBoost) currentBoostMb = res.targetBoostMb
+            if (currentBoostMb > 0 && currentVol < maxStreamIdx) {
+                boostEngagedBeforeMaxHw = true
+            }
+            tNs += stepNs
+        }
+
+        assertTrue("Boost must wait until hardware stream reaches 100%", !boostEngagedBeforeMaxHw)
+        assertEquals("Hardware volume should reach max index 15", maxStreamIdx, currentVol)
+        assertTrue("Expected boost near +600 mB, got $currentBoostMb", currentBoostMb >= 500)
+
+        // Stop for 7 seconds -> boost drops cleanly back to 0 mB and volume returns to idle (6)
+        repeat(175) {
+            val res = engine.processSample(
+                x = 0.0f,
+                y = 0.0f,
+                z = 0.0f,
+                timestampNanos = tNs,
+                includesGravity = false,
+                settings = boostSettings,
+                maxStreamIndex = maxStreamIdx,
+                currentStreamIndex = currentVol
+            )
+            if (res.shouldUpdateVolume) currentVol = res.targetVolumeIndex
+            if (res.shouldUpdateBoost) currentBoostMb = res.targetBoostMb
+            tNs += stepNs
+        }
+
+        assertEquals("Boost should return cleanly to 0 mB when stopped", 0, currentBoostMb)
+        assertEquals("Hardware volume should return to idle step (6)", 6, currentVol)
+    }
+
+    @Test
+    fun disabledAudioBoostNeverOutputsPositiveGain() {
+        val engine = MotionVolumeEngine()
+        val nonBoostSettings = defaultSettings.copy(
+            minVolumePercent = 40,
+            maxVolumePercent = 180,
+            audioBoostEnabled = false
+        )
+        var currentVol = maxStreamIdx
+        var maxBoostSeen = 0
+        var tNs = 1_000_000_000L
+
+        repeat(60) { i ->
+            val res = engine.processSample(
+                x = (2.5 * sin(i * 1.1)).toFloat(),
+                y = 0.9f,
+                z = 0.7f,
+                timestampNanos = tNs,
+                includesGravity = false,
+                settings = nonBoostSettings,
+                maxStreamIndex = maxStreamIdx,
+                currentStreamIndex = currentVol
+            )
+            if (res.targetBoostMb > maxBoostSeen) maxBoostSeen = res.targetBoostMb
+            tNs += 40_000_000L
+        }
+
+        assertEquals(0, maxBoostSeen)
+    }
 }

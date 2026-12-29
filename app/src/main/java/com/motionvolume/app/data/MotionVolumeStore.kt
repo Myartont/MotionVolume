@@ -19,6 +19,7 @@ object MotionVolumeStore {
     private const val PREFS_NAME = "motion_volume_prefs"
     private const val KEY_MIN_VOL = "min_volume_percent"
     private const val KEY_MAX_VOL = "max_volume_percent"
+    private const val KEY_AUDIO_BOOST = "audio_boost_enabled"
     private const val KEY_SENSITIVITY = "sensitivity"
     private const val KEY_RESPONSIVENESS = "responsiveness"
     private const val KEY_HEADPHONES_ONLY = "headphones_only"
@@ -43,12 +44,17 @@ object MotionVolumeStore {
             if (prefs != null) return
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = sp
+            val boostEnabled = sp.getBoolean(KEY_AUDIO_BOOST, false)
+            val maxLimit = if (boostEnabled) AppSettings.MAX_BOOST_PERCENT else 100
+            val savedMin = sp.getInt(KEY_MIN_VOL, 35).coerceIn(0, 100)
+            val savedMax = sp.getInt(KEY_MAX_VOL, 80).coerceIn(savedMin, maxLimit)
             val savedDevices = sp.getStringSet(KEY_AUTO_START_DEVICES, emptySet())
                 ?.toSet()
                 ?: emptySet()
             _settings.value = AppSettings(
-                minVolumePercent = sp.getInt(KEY_MIN_VOL, 35).coerceIn(0, 100),
-                maxVolumePercent = sp.getInt(KEY_MAX_VOL, 80).coerceIn(0, 100),
+                minVolumePercent = savedMin,
+                maxVolumePercent = savedMax,
+                audioBoostEnabled = boostEnabled,
                 sensitivity = sp.getFloat(KEY_SENSITIVITY, MotionPreset.PALLET_POCKET.sensitivity)
                     .coerceIn(0f, 1f),
                 responsiveness = sp.getFloat(KEY_RESPONSIVENESS, MotionPreset.PALLET_POCKET.responsiveness)
@@ -65,8 +71,9 @@ object MotionVolumeStore {
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val updated = transform(_settings.value).let { s ->
+            val maxLimit = if (s.audioBoostEnabled) AppSettings.MAX_BOOST_PERCENT else 100
             val minV = s.minVolumePercent.coerceIn(0, 100)
-            val maxV = s.maxVolumePercent.coerceIn(minV, 100)
+            val maxV = s.maxVolumePercent.coerceIn(minV, maxLimit)
             s.copy(
                 minVolumePercent = minV,
                 maxVolumePercent = maxV,
@@ -79,6 +86,7 @@ object MotionVolumeStore {
         prefs?.edit()
             ?.putInt(KEY_MIN_VOL, updated.minVolumePercent)
             ?.putInt(KEY_MAX_VOL, updated.maxVolumePercent)
+            ?.putBoolean(KEY_AUDIO_BOOST, updated.audioBoostEnabled)
             ?.putFloat(KEY_SENSITIVITY, updated.sensitivity)
             ?.putFloat(KEY_RESPONSIVENESS, updated.responsiveness)
             ?.putBoolean(KEY_HEADPHONES_ONLY, updated.headphonesOnly)

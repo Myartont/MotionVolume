@@ -18,6 +18,8 @@ data class MotionStepResult(
     val targetVolumePercent: Int,
     val targetVolumeIndex: Int,
     val shouldUpdateVolume: Boolean,
+    val targetBoostMb: Int,
+    val shouldUpdateBoost: Boolean,
     val phase: MotionPhase
 )
 
@@ -28,6 +30,9 @@ data class MotionStepResult(
  * Uses dynamic linear acceleration RMS (capturing both acceleration/braking and
  * continuous floor/motor rolling vibration without velocity integration drift),
  * paired with a dt-normalized asymmetric attack/hold/release envelope and step hysteresis.
+ *
+ * Supports optional audio boost above 100% (up to 200% = +10.0 dB / 1000 mB), smoothly
+ * ramping hardware STREAM_MUSIC to 100% first before engaging software amplification.
  */
 class MotionVolumeEngine {
 
@@ -43,6 +48,8 @@ class MotionVolumeEngine {
 
     private var lastAppliedIndex: Int? = null
     private var lastVolumeUpdateNanos: Long = 0L
+    private var lastAppliedBoostMb: Int = 0
+    private var lastBoostUpdateNanos: Long = 0L
 
     fun reset(initialVolumeIndex: Int? = null) {
         lastTimestampNanos = 0L
@@ -55,25 +62,18 @@ class MotionVolumeEngine {
         holdRemainingSec = 0f
         lastAppliedIndex = initialVolumeIndex
         lastVolumeUpdateNanos = 0L
+        lastAppliedBoostMb = 0
+        lastBoostUpdateNanos = 0L
     }
 
     fun syncAppliedVolume(currentIndex: Int) {
         lastAppliedIndex = currentIndex
     }
 
-    /**
-     * Processes one sensor reading and returns updated motion metrics and whether the
-     * system media volume should step to [MotionStepResult.targetVolumeIndex].
-     *
-     * @param x X-axis acceleration in m/s^2
-     * @param y Y-axis acceleration in m/s^2
-     * @param z Z-axis acceleration in m/s^2
-     * @param timestampNanos Monotonic sensor timestamp in nanoseconds
-     * @param includesGravity True if using raw TYPE_ACCELEROMETER, false for TYPE_LINEAR_ACCELERATION
-     * @param settings Current user configuration
-     * @param maxStreamIndex AudioManager.getStreamMaxVolume(STREAM_MUSIC)
-     * @param currentStreamIndex Current actual STREAM_MUSIC volume index
-     */
+    fun syncAppliedBoost(currentBoostMb: Int) {
+        lastAppliedBoostMb = currentBoostMb.coerceIn(0, MAX_BOOST_MB)
+    }
+
     fun processSample(
         x: Float,
         y: Float,
@@ -155,29 +155,30 @@ class MotionVolumeEngine {
         }
         smoothedLevel = smoothedLevel.coerceIn(0f, 1f)
 
-        // 5. Map smoothed motion envelope to target headphone volume
+        // 5. Map smoothed motion envelope to target headphone volume (0..100%, or up to 200% with boost)
         val minPct = settings.safeMinPercent
         val maxPct = settings.safeMaxPercent
         val targetPercentFloat = minPct + smoothedLevel * (maxPct - minPct)
-        val targetPercent = targetPercentFloat.roundToInt().coerceIn(0, 100)
+        val targetPercent = targetPercentFloat.roundToInt().coerceIn(0, settings.maxVolumeLimit)
 
+        // System hardware stream handles 0..100%
+        val streamPercentFloat = targetPercentFloat.coerceIn(0f, 100f)
         val safeMaxIdx = maxStreamIndex.coerceAtLeast(1)
-        val targetFloatIndex = (targetPercentFloat / 100f) * safeMaxIdx
+        val targetFloatIndex = (streamPercentFloat / 100f) * safeMaxIdx
         val desiredIndex = targetFloatIndex.roundToInt().coerceIn(0, safeMaxIdx)
 
-        // 6. Hysteresis + smooth stepping + rate limiting
+        // 6. Hysteresis + smooth stepping + rate limiting for hardware stream volume
         val referenceIndex = lastAppliedIndex ?: currentStreamIndex
         val elapsedSinceUpdateNs = timestampNanos - lastVolumeUpdateNanos
         val minIntervalNs = MIN_VOLUME_STEP_INTERVAL_MS * 1_000_000L
 
-        var shouldUpdate = false
+        var shouldUpdateVolume = false
         var nextIndex = referenceIndex
 
         if (lastAppliedIndex == null) {
-            // Initial alignment when service starts
             if (desiredIndex != currentStreamIndex) {
                 nextIndex = desiredIndex
-                shouldUpdate = true
+                shouldUpdateVolume = true
                 lastAppliedIndex = nextIndex
                 lastVolumeUpdateNanos = timestampNanos
             } else {
@@ -186,16 +187,47 @@ class MotionVolumeEngine {
         } else if (elapsedSinceUpdateNs >= minIntervalNs || lastVolumeUpdateNanos == 0L) {
             val diffFromRef = targetFloatIndex - referenceIndex
             if (abs(diffFromRef) >= STEP_HYSTERESIS && desiredIndex != referenceIndex) {
-                // Step by 1 toward target for silky-smooth volume transitions
                 nextIndex = if (desiredIndex > referenceIndex) {
                     (referenceIndex + 1).coerceAtMost(desiredIndex)
                 } else {
                     (referenceIndex - 1).coerceAtLeast(desiredIndex)
                 }
-                shouldUpdate = true
+                shouldUpdateVolume = true
                 lastAppliedIndex = nextIndex
                 lastVolumeUpdateNanos = timestampNanos
             }
+        }
+
+        // 7. Software audio boost (>100% -> 0..1000 mB) only engages once hardware volume is at 100%
+        val hardwareAtMax = nextIndex >= safeMaxIdx
+        val desiredBoostMb = if (settings.audioBoostEnabled && hardwareAtMax && targetPercentFloat > 100f) {
+            ((targetPercentFloat - 100f) * MB_PER_PERCENT)
+                .roundToInt()
+                .coerceIn(0, MAX_BOOST_MB)
+        } else {
+            0
+        }
+
+        val elapsedSinceBoostNs = timestampNanos - lastBoostUpdateNanos
+        val minBoostIntervalNs = MIN_BOOST_UPDATE_INTERVAL_MS * 1_000_000L
+
+        var shouldUpdateBoost = false
+        var nextBoostMb = lastAppliedBoostMb
+
+        if (desiredBoostMb == 0 && lastAppliedBoostMb > 0) {
+            nextBoostMb = 0
+            shouldUpdateBoost = true
+            lastAppliedBoostMb = 0
+            lastBoostUpdateNanos = timestampNanos
+        } else if (
+            desiredBoostMb != lastAppliedBoostMb &&
+            (elapsedSinceBoostNs >= minBoostIntervalNs || lastBoostUpdateNanos == 0L) &&
+            (abs(desiredBoostMb - lastAppliedBoostMb) >= BOOST_STEP_HYSTERESIS_MB || desiredBoostMb == MAX_BOOST_MB)
+        ) {
+            nextBoostMb = desiredBoostMb
+            shouldUpdateBoost = true
+            lastAppliedBoostMb = nextBoostMb
+            lastBoostUpdateNanos = timestampNanos
         }
 
         val phase = when {
@@ -211,7 +243,9 @@ class MotionVolumeEngine {
             smoothedLevel = smoothedLevel,
             targetVolumePercent = targetPercent,
             targetVolumeIndex = nextIndex,
-            shouldUpdateVolume = shouldUpdate,
+            shouldUpdateVolume = shouldUpdateVolume,
+            targetBoostMb = nextBoostMb,
+            shouldUpdateBoost = shouldUpdateBoost,
             phase = phase
         )
     }
@@ -250,9 +284,14 @@ class MotionVolumeEngine {
         private const val RELEASE_SMOOTH_SEC = 3.50f
         private const val RELEASE_SNAPPY_SEC = 0.65f
 
-        private const val IDLE_SNAP_EPSILON = 0.01f
+        private const val IDLE_SNAP_EPSILON = 0.025f
         private const val MOVING_THRESHOLD = 0.08f
         private const val STEP_HYSTERESIS = 0.65f
         private const val MIN_VOLUME_STEP_INTERVAL_MS = 140L
+
+        private const val MAX_BOOST_MB = 1000
+        private const val MB_PER_PERCENT = 10f
+        private const val BOOST_STEP_HYSTERESIS_MB = 25
+        private const val MIN_BOOST_UPDATE_INTERVAL_MS = 80L
     }
 }

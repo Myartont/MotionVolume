@@ -87,6 +87,7 @@ fun MotionVolumeScreen(
     pairedDevices: List<PairedBluetoothDevice>,
     onToggleService: () -> Unit,
     onVolumeRangeChange: (minPct: Int, maxPct: Int) -> Unit,
+    onAudioBoostChange: (Boolean) -> Unit,
     onSensitivityChange: (Float) -> Unit,
     onResponsivenessChange: (Float) -> Unit,
     onSelectPreset: (MotionPreset) -> Unit,
@@ -132,7 +133,9 @@ fun MotionVolumeScreen(
 
         UnifiedTuningCard(
             settings = settings,
+            boostSupported = state.boostSupported,
             onVolumeRangeChange = onVolumeRangeChange,
+            onAudioBoostChange = onAudioBoostChange,
             onSensitivityChange = onSensitivityChange,
             onResponsivenessChange = onResponsivenessChange
         )
@@ -325,27 +328,33 @@ private fun LiveStatusCard(
                         )
                     }
                     Row(verticalAlignment = Alignment.Bottom) {
+                        val isBoosting = state.isRunning && state.currentBoostMb > 0
                         val displayVol = if (state.isRunning) {
-                            state.currentVolumePercent
+                            state.effectiveVolumePercent
                         } else {
                             settings.safeMinPercent
                         }
                         Text(
                             text = "$displayVol%",
-                            color = AppColors.TextPrimary,
+                            color = if (isBoosting) AppColors.Rose else AppColors.TextPrimary,
                             fontSize = 34.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (state.isRunning) {
-                                "step ${state.currentVolumeIndex}/${state.maxVolumeIndex}"
-                            } else {
-                                "target ${settings.safeMinPercent}%–${settings.safeMaxPercent}%"
+                            text = when {
+                                isBoosting -> String.format(
+                                    Locale.US,
+                                    "+%.1f dB boost",
+                                    state.currentBoostMb / 100f
+                                )
+                                state.isRunning -> "step ${state.currentVolumeIndex}/${state.maxVolumeIndex}"
+                                else -> "target ${settings.safeMinPercent}%–${settings.safeMaxPercent}%"
                             },
-                            color = AppColors.TextSecondary,
+                            color = if (isBoosting) AppColors.Rose else AppColors.TextSecondary,
                             fontSize = 12.sp,
+                            fontWeight = if (isBoosting) FontWeight.SemiBold else FontWeight.Normal,
                             modifier = Modifier.padding(bottom = 6.dp)
                         )
                     }
@@ -515,10 +524,16 @@ private fun SegmentedPresetBar(
 @Composable
 private fun UnifiedTuningCard(
     settings: AppSettings,
+    boostSupported: Boolean,
     onVolumeRangeChange: (Int, Int) -> Unit,
+    onAudioBoostChange: (Boolean) -> Unit,
     onSensitivityChange: (Float) -> Unit,
     onResponsivenessChange: (Float) -> Unit
 ) {
+    val boostActive = settings.audioBoostEnabled
+    val isOver100 = boostActive && settings.safeMaxPercent > 100
+    val sliderCeiling = if (boostActive) AppSettings.MAX_BOOST_PERCENT.toFloat() else 100f
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -530,34 +545,94 @@ private fun UnifiedTuningCard(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 1. Volume Range
+                // 1. Volume Range + Optional Audio Boost (>100%)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SliderHeaderRow(
-                        title = "Volume Range",
-                        valueText = "${settings.safeMinPercent}% → ${settings.safeMaxPercent}%",
-                        accentColor = AppColors.Amber
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Volume Range",
+                            color = AppColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onAudioBoostChange(!boostActive) },
+                                color = if (boostActive) AppColors.Rose.copy(alpha = 0.2f) else AppColors.SurfaceElevated,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (boostActive) AppColors.Rose.copy(alpha = 0.75f) else AppColors.Border
+                                )
+                            ) {
+                                Text(
+                                    text = if (boostActive) "Boost ON" else "+Boost",
+                                    color = if (boostActive) AppColors.Rose else AppColors.TextSecondary,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+
+                            Surface(
+                                color = AppColors.SurfaceElevated,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "${settings.safeMinPercent}% → ${settings.safeMaxPercent}%",
+                                    color = if (isOver100) AppColors.Rose else AppColors.Amber,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
                     RangeSlider(
                         value = settings.safeMinPercent.toFloat()..settings.safeMaxPercent.toFloat(),
                         onValueChange = { range ->
-                            val minV = (range.start / 5f).roundToInt() * 5
-                            val maxV = (range.endInclusive / 5f).roundToInt() * 5
-                            onVolumeRangeChange(
-                                minV.coerceIn(0, 95),
-                                maxV.coerceIn(minV.coerceIn(0, 95), 100)
-                            )
+                            val minV = ((range.start / 5f).roundToInt() * 5).coerceIn(0, 100)
+                            val maxCap = if (boostActive) AppSettings.MAX_BOOST_PERCENT else 100
+                            val maxV = ((range.endInclusive / 5f).roundToInt() * 5).coerceIn(minV, maxCap)
+                            onVolumeRangeChange(minV, maxV)
                         },
-                        valueRange = 0f..100f,
+                        valueRange = 0f..sliderCeiling,
                         modifier = Modifier.height(28.dp),
                         colors = SliderDefaults.colors(
-                            thumbColor = AppColors.Amber,
-                            activeTrackColor = AppColors.Amber,
+                            thumbColor = if (isOver100) AppColors.Rose else AppColors.Amber,
+                            activeTrackColor = if (isOver100) AppColors.Rose else AppColors.Amber,
                             inactiveTrackColor = AppColors.SurfaceElevated
                         )
                     )
+
+                    val rightEndpoint = when {
+                        boostActive && !boostSupported -> "Boost unsupported on device"
+                        isOver100 -> String.format(
+                            Locale.US,
+                            "Moving %d%% (+%.1f dB)",
+                            settings.safeMaxPercent,
+                            (settings.safeMaxPercent - 100) / 10f
+                        )
+                        boostActive -> "Moving (${settings.safeMaxPercent}% / 200% max)"
+                        else -> "Moving (${settings.safeMaxPercent}%)"
+                    }
                     SliderEndpointsRow(
                         leftLabel = "Stopped (${settings.safeMinPercent}%)",
-                        rightLabel = "Moving (${settings.safeMaxPercent}%)"
+                        rightLabel = rightEndpoint
                     )
                 }
 
@@ -874,7 +949,12 @@ private fun AppGuideDialog(onDismiss: () -> Unit) {
                 GuideItem(
                     title = "Volume Range",
                     accent = AppColors.Amber,
-                    body = "Left handle sets your quiet/stopped volume. Right handle sets the max volume reached while driving at full motion."
+                    body = "Left handle sets your quiet/stopped volume (up to 100%). Right handle sets the max volume reached while driving at full motion."
+                )
+                GuideItem(
+                    title = "+Boost (Amplify Up to 200%)",
+                    accent = AppColors.Rose,
+                    body = "Optional software amplifier (like VLC) using Android's LoudnessEnhancer / DynamicsProcessing soft-limiter. When ON, the Volume Range extends up to 200% (+10 dB). Hardware volume ramps to 100% first, then boost engages smoothly above 100% and turns off automatically when stopped or disconnected. Use cautiously to protect your hearing and avoid distortion."
                 )
                 GuideItem(
                     title = "Motion Sensitivity",

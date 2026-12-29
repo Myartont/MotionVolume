@@ -87,6 +87,19 @@ class MainActivity : ComponentActivity() {
                             it.copy(minVolumePercent = minPct, maxVolumePercent = maxPct)
                         }
                     },
+                    onAudioBoostChange = { enabled ->
+                        MotionVolumeStore.updateSettings { current ->
+                            val newMax = if (!enabled) {
+                                current.maxVolumePercent.coerceAtMost(100)
+                            } else {
+                                current.maxVolumePercent
+                            }
+                            current.copy(
+                                audioBoostEnabled = enabled,
+                                maxVolumePercent = newMax
+                            )
+                        }
+                    },
                     onSensitivityChange = { sens ->
                         MotionVolumeStore.updateSettings { it.copy(sensitivity = sens) }
                     },
