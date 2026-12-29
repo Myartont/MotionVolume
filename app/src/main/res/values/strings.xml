@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">MotionVolume</string>
+    <string name="tile_label">Motion Vol</string>
+    <string name="notification_channel_name">Motion Volume Control</string>
+    <string name="notification_channel_desc">Shows live status while adjusting headphone volume based on motion</string>
+</resources>
