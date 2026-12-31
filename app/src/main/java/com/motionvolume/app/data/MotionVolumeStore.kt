@@ -120,6 +120,15 @@ object MotionVolumeStore {
         }
     }
 
+    val historyTracker = com.motionvolume.app.engine.MotionHistoryTracker()
+
+    fun resetSpeedHistory() {
+        historyTracker.reset(System.currentTimeMillis())
+        _serviceState.update {
+            it.copy(speedHistory = historyTracker.snapshot(0f))
+        }
+    }
+
     fun updateServiceState(transform: (ServiceState) -> ServiceState) {
         _serviceState.update(transform)
     }

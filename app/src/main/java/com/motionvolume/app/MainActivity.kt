@@ -143,7 +143,13 @@ class MainActivity : ComponentActivity() {
                     },
                     onRequestBluetoothPermission = { requestBluetoothPermission() },
                     onRefreshPairedDevices = { refreshBluetoothAndBatteryState() },
-                    onOpenBatterySettings = { openBatterySettings() }
+                    onOpenBatterySettings = { openBatterySettings() },
+                    onResetSpeedHistory = { MotionVolumeStore.resetSpeedHistory() },
+                    onMatchSensitivityToPeak = { peakMs2 ->
+                        val matched = com.motionvolume.app.engine.MotionHistoryTracker
+                            .sensitivityForPeak(peakMs2)
+                        MotionVolumeStore.updateSettings { it.copy(sensitivity = matched) }
+                    }
                 )
             }
         }

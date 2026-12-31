@@ -5,15 +5,18 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.AudioManager
+import android.media.audiofx.AudioEffect
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -38,9 +41,9 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * Lightweight Foreground Service that monitors linear acceleration at ~25 Hz and
- * smoothly adjusts STREAM_MUSIC headphone volume (plus optional LoudnessEnhancer boost
- * above 100%) while in motion.
+ * Lightweight Foreground Service that monitors linear acceleration at ~25 Hz,
+ * tracks relative top-speed shift history, and smoothly adjusts STREAM_MUSIC headphone
+ * volume (plus optional per-session / global AudioBooster above 100%).
  */
 class MotionVolumeService : Service(), SensorEventListener {
 
@@ -52,6 +55,7 @@ class MotionVolumeService : Service(), SensorEventListener {
     private var activeSensor: Sensor? = null
     private var usingLinearSensor: Boolean = true
     private var sensorRegistered: Boolean = false
+    private var audioSessionReceiverRegistered: Boolean = false
     private var wakeLock: PowerManager.WakeLock? = null
 
     private val engine = MotionVolumeEngine()
@@ -63,8 +67,32 @@ class MotionVolumeService : Service(), SensorEventListener {
     private var activeBoostMb: Int = 0
 
     private var lastUiEmitMs: Long = 0L
+    private var lastHistoryEmitMs: Long = 0L
     private var lastNotificationMs: Long = 0L
     private var lastNotifiedSummary: String = ""
+
+    private val audioSessionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            val sessionId = intent.getIntExtra(
+                AudioEffect.EXTRA_AUDIO_SESSION,
+                AudioEffect.ERROR_BAD_VALUE
+            )
+            if (sessionId <= 0) return
+
+            when (action) {
+                AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION -> {
+                    audioBooster.onAudioSessionOpened(sessionId)
+                }
+                AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION -> {
+                    audioBooster.onAudioSessionClosed(sessionId)
+                }
+            }
+            MotionVolumeStore.updateServiceState {
+                it.copy(boostSessionCount = audioBooster.trackedPlayerSessionCount)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -84,6 +112,7 @@ class MotionVolumeService : Service(), SensorEventListener {
         }
 
         createNotificationChannel()
+        registerAudioSessionReceiver()
 
         headphoneMonitor = HeadphoneMonitor(this) { status ->
             currentHeadphones = status
@@ -146,8 +175,10 @@ class MotionVolumeService : Service(), SensorEventListener {
                 maxVolumeIndex = maxIdx,
                 currentBoostMb = 0,
                 boostSupported = audioBooster.isSupported,
+                boostSessionCount = audioBooster.trackedPlayerSessionCount,
                 headphoneStatus = currentHeadphones,
-                usingLinearSensor = usingLinearSensor
+                usingLinearSensor = usingLinearSensor,
+                speedHistory = MotionVolumeStore.historyTracker.snapshot(0f)
             )
         }
 
@@ -159,6 +190,7 @@ class MotionVolumeService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         unregisterSensor()
+        unregisterAudioSessionReceiver()
         releaseWakeLock()
         audioBooster.release()
         activeBoostMb = 0
@@ -173,7 +205,9 @@ class MotionVolumeService : Service(), SensorEventListener {
                 motionLevel = 0f,
                 instantMotionLevel = 0f,
                 rmsAccelMs2 = 0f,
-                currentBoostMb = 0
+                currentBoostMb = 0,
+                boostSessionCount = 0,
+                speedHistory = MotionVolumeStore.historyTracker.snapshot(0f)
             )
         }
         requestTileRefresh()
@@ -182,12 +216,40 @@ class MotionVolumeService : Service(), SensorEventListener {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun registerAudioSessionReceiver() {
+        if (audioSessionReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+            addAction(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            audioSessionReceiver,
+            filter,
+            ContextCompat.RECEIVER_EXPORTED
+        )
+        audioSessionReceiverRegistered = true
+    }
+
+    private fun unregisterAudioSessionReceiver() {
+        if (!audioSessionReceiverRegistered) return
+        try {
+            unregisterReceiver(audioSessionReceiver)
+        } catch (_: Exception) {
+        }
+        audioSessionReceiverRegistered = false
+    }
+
     private fun clearBoost() {
-        audioBooster.release()
+        audioBooster.disableWithoutReleasing()
         activeBoostMb = 0
         engine.syncAppliedBoost(0)
         MotionVolumeStore.updateServiceState {
-            it.copy(currentBoostMb = 0, boostSupported = audioBooster.isSupported)
+            it.copy(
+                currentBoostMb = 0,
+                boostSupported = audioBooster.isSupported,
+                boostSessionCount = audioBooster.trackedPlayerSessionCount
+            )
         }
     }
 
@@ -205,7 +267,6 @@ class MotionVolumeService : Service(), SensorEventListener {
         } else {
             unregisterSensor()
             releaseWakeLock()
-            // Never leave global audio boost active when paused or headphones disconnect
             clearBoost()
 
             val idlePhase = when {
@@ -291,6 +352,13 @@ class MotionVolumeService : Service(), SensorEventListener {
             currentStreamIndex = currentIdx
         )
 
+        val nowWallMs = System.currentTimeMillis()
+        MotionVolumeStore.historyTracker.recordSample(
+            rmsAccelMs2 = result.rmsAccelMs2,
+            isMoving = result.phase == MotionPhase.MOVING,
+            nowWallMs = nowWallMs
+        )
+
         var appliedIdx = currentIdx
         if (result.shouldUpdateVolume) {
             try {
@@ -302,7 +370,6 @@ class MotionVolumeService : Service(), SensorEventListener {
                 appliedIdx = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
                 engine.syncAppliedVolume(appliedIdx)
             } catch (_: SecurityException) {
-                // Ignore if Do Not Disturb restricts volume changes
             }
         }
 
@@ -317,8 +384,21 @@ class MotionVolumeService : Service(), SensorEventListener {
         }
 
         val nowMs = SystemClock.elapsedRealtime()
-        if (result.shouldUpdateVolume || result.shouldUpdateBoost || nowMs - lastUiEmitMs >= UI_EMIT_INTERVAL_MS) {
+        val shouldEmitHistory = nowMs - lastHistoryEmitMs >= HISTORY_EMIT_INTERVAL_MS
+        if (result.shouldUpdateVolume || result.shouldUpdateBoost || shouldEmitHistory || nowMs - lastUiEmitMs >= UI_EMIT_INTERVAL_MS) {
             lastUiEmitMs = nowMs
+            val historySnapshot = if (shouldEmitHistory) {
+                lastHistoryEmitMs = nowMs
+                MotionVolumeStore.historyTracker.snapshot(result.rmsAccelMs2)
+            } else {
+                val prev = MotionVolumeStore.serviceState.value.speedHistory
+                val peak = prev.sessionPeakMs2
+                val relPct = if (peak >= 0.30f) {
+                    ((result.rmsAccelMs2 / peak) * 100f).toInt().coerceIn(0, 100)
+                } else 0
+                prev.copy(relativeToPeakPercent = relPct)
+            }
+
             MotionVolumeStore.updateServiceState {
                 it.copy(
                     isRunning = true,
@@ -331,9 +411,11 @@ class MotionVolumeService : Service(), SensorEventListener {
                     maxVolumeIndex = maxIdx,
                     currentBoostMb = activeBoostMb,
                     boostSupported = audioBooster.isSupported,
+                    boostSessionCount = audioBooster.trackedPlayerSessionCount,
                     targetVolumePercent = result.targetVolumePercent,
                     headphoneStatus = currentHeadphones,
-                    usingLinearSensor = usingLinearSensor
+                    usingLinearSensor = usingLinearSensor,
+                    speedHistory = historySnapshot
                 )
             }
         }
@@ -450,6 +532,7 @@ class MotionVolumeService : Service(), SensorEventListener {
         private const val SENSOR_MAX_REPORT_LATENCY_US = 100_000
 
         private const val UI_EMIT_INTERVAL_MS = 60L
+        private const val HISTORY_EMIT_INTERVAL_MS = 1_000L
         private const val NOTIFICATION_UPDATE_INTERVAL_MS = 1_500L
 
         const val ACTION_START = "com.motionvolume.app.action.START"

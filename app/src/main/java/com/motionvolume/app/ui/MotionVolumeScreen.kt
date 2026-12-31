@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,21 +60,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.motionvolume.app.engine.SpeedHistorySnapshot
 import com.motionvolume.app.model.AppSettings
 import com.motionvolume.app.model.HeadphoneStatus
 import com.motionvolume.app.model.MotionPhase
 import com.motionvolume.app.model.MotionPreset
 import com.motionvolume.app.model.PairedBluetoothDevice
 import com.motionvolume.app.model.ServiceState
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 @Composable
@@ -99,11 +109,14 @@ fun MotionVolumeScreen(
     onToggleAutoStartDevice: (String) -> Unit,
     onRequestBluetoothPermission: () -> Unit,
     onRefreshPairedDevices: () -> Unit,
-    onOpenBatterySettings: () -> Unit
+    onOpenBatterySettings: () -> Unit,
+    onResetSpeedHistory: () -> Unit,
+    onMatchSensitivityToPeak: (Float) -> Unit
 ) {
     val activeHeadphones = if (state.isRunning) state.headphoneStatus else liveHeadphones
     var showBluetoothDialog by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
+    var showSpeedHistoryDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -112,7 +125,7 @@ fun MotionVolumeScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         HeaderRow(
             headphoneStatus = activeHeadphones,
@@ -122,8 +135,8 @@ fun MotionVolumeScreen(
         LiveStatusCard(
             state = state,
             settings = settings,
-            headphoneStatus = activeHeadphones,
-            onToggleService = onToggleService
+            onToggleService = onToggleService,
+            onOpenSpeedHistory = { showSpeedHistoryDialog = true }
         )
 
         SegmentedPresetBar(
@@ -155,6 +168,18 @@ fun MotionVolumeScreen(
 
     if (showInfoDialog) {
         AppGuideDialog(onDismiss = { showInfoDialog = false })
+    }
+
+    if (showSpeedHistoryDialog) {
+        ShiftSpeedHistoryDialog(
+            state = state,
+            onReset = onResetSpeedHistory,
+            onMatchSensitivity = { peak ->
+                onMatchSensitivityToPeak(peak)
+                showSpeedHistoryDialog = false
+            },
+            onDismiss = { showSpeedHistoryDialog = false }
+        )
     }
 
     if (showBluetoothDialog) {
@@ -260,8 +285,8 @@ private fun HeaderRow(
 private fun LiveStatusCard(
     state: ServiceState,
     settings: AppSettings,
-    headphoneStatus: HeadphoneStatus,
-    onToggleService: () -> Unit
+    onToggleService: () -> Unit,
+    onOpenSpeedHistory: () -> Unit
 ) {
     val animatedMotion by animateFloatAsState(
         targetValue = state.motionLevel.coerceIn(0f, 1f),
@@ -290,6 +315,9 @@ private fun LiveStatusCard(
         else -> "STOPPED • IDLE"
     }
 
+    val history = state.speedHistory
+    val hasPeak = history.sessionPeakMs2 >= 0.30f
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -300,8 +328,8 @@ private fun LiveStatusCard(
         )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -337,7 +365,7 @@ private fun LiveStatusCard(
                         Text(
                             text = "$displayVol%",
                             color = if (isBoosting) AppColors.Rose else AppColors.TextPrimary,
-                            fontSize = 34.sp,
+                            fontSize = 32.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
                         )
@@ -355,33 +383,40 @@ private fun LiveStatusCard(
                             color = if (isBoosting) AppColors.Rose else AppColors.TextSecondary,
                             fontSize = 12.sp,
                             fontWeight = if (isBoosting) FontWeight.SemiBold else FontWeight.Normal,
-                            modifier = Modifier.padding(bottom = 6.dp)
+                            modifier = Modifier.padding(bottom = 5.dp)
                         )
                     }
                 }
 
-                // Live accelerometer telemetry pill
+                // Tappable live motion + top speed telemetry pill
                 Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenSpeedHistory),
                     color = AppColors.SurfaceElevated,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, AppColors.Border)
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                         horizontalAlignment = Alignment.End
                     ) {
                         Text(
-                            text = "MOTION",
-                            color = AppColors.TextSecondary,
+                            text = if (hasPeak) {
+                                "TOP ${String.format(Locale.US, "%.2f", history.sessionPeakMs2)}"
+                            } else {
+                                "MOTION"
+                            },
+                            color = if (hasPeak) AppColors.Amber else AppColors.TextSecondary,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.7.sp
+                            letterSpacing = 0.6.sp
                         )
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(
                                 text = String.format(Locale.US, "%.2f", state.rmsAccelMs2),
                                 color = AppColors.TextPrimary,
-                                fontSize = 19.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace
                             )
@@ -397,29 +432,14 @@ private fun LiveStatusCard(
                 }
             }
 
-            // Live Motion Bar
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(AppColors.SurfaceElevated)
-                ) {
-                    if (animatedMotion > 0.005f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(animatedMotion)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(AppColors.Sky, AppColors.Amber, AppColors.Emerald)
-                                    )
-                                )
-                        )
-                    }
-                }
+            // Live Relative Speed Sparkline (tap to inspect full shift history)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                LiveSpeedSparkline(
+                    samples = history.recentOneSecBuckets.takeLast(60),
+                    peakMs2 = history.sessionPeakMs2,
+                    liveMotionFraction = animatedMotion,
+                    onClick = onOpenSpeedHistory
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -430,9 +450,15 @@ private fun LiveStatusCard(
                         fontSize = 10.sp
                     )
                     Text(
-                        text = if (headphoneStatus.connected) headphoneStatus.deviceTypeLabel else "Idle",
-                        color = AppColors.TextSecondary,
-                        fontSize = 10.sp
+                        text = if (hasPeak) {
+                            "${history.relativeToPeakPercent}% of top • Tap history"
+                        } else {
+                            "Tap for speed history"
+                        },
+                        color = AppColors.Sky,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable(onClick = onOpenSpeedHistory)
                     )
                     Text(
                         text = "Moving ${settings.safeMaxPercent}%",
@@ -446,7 +472,7 @@ private fun LiveStatusCard(
                 onClick = onToggleService,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp),
+                    .height(44.dp),
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -460,6 +486,114 @@ private fun LiveStatusCard(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.6.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveSpeedSparkline(
+    samples: List<Float>,
+    peakMs2: Float,
+    liveMotionFraction: Float,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        color = AppColors.SurfaceElevated,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, AppColors.Border.copy(alpha = 0.8f))
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
+
+            val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+            // Top-speed reference line
+            drawLine(
+                color = AppColors.Amber.copy(alpha = if (peakMs2 >= 0.30f) 0.55f else 0.22f),
+                start = Offset(0f, 1f),
+                end = Offset(w, 1f),
+                strokeWidth = 1.5f,
+                pathEffect = dash
+            )
+
+            // Midpoint 50% line
+            drawLine(
+                color = AppColors.Border.copy(alpha = 0.45f),
+                start = Offset(0f, h * 0.5f),
+                end = Offset(w, h * 0.5f),
+                strokeWidth = 1f
+            )
+
+            if (samples.size >= 2 && peakMs2 >= 0.30f) {
+                val scaleMax = max(peakMs2, 0.5f)
+                val stepX = w / (samples.size - 1).coerceAtLeast(1)
+
+                val linePath = Path()
+                val fillPath = Path()
+                var lastX = 0f
+                var lastY = h
+
+                samples.forEachIndexed { idx, value ->
+                    val x = idx * stepX
+                    val norm = (value / scaleMax).coerceIn(0f, 1f)
+                    val y = h - (norm * (h - 2f)) - 1f
+                    if (idx == 0) {
+                        linePath.moveTo(x, y)
+                        fillPath.moveTo(x, h)
+                        fillPath.lineTo(x, y)
+                    } else {
+                        linePath.lineTo(x, y)
+                        fillPath.lineTo(x, y)
+                    }
+                    lastX = x
+                    lastY = y
+                }
+                fillPath.lineTo(lastX, h)
+                fillPath.close()
+
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            AppColors.Amber.copy(alpha = 0.32f),
+                            AppColors.Sky.copy(alpha = 0.05f)
+                        )
+                    )
+                )
+                drawPath(
+                    path = linePath,
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(AppColors.Sky, AppColors.Amber, AppColors.Emerald)
+                    ),
+                    style = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawCircle(
+                    color = AppColors.Emerald,
+                    radius = 3.5f,
+                    center = Offset(lastX, lastY)
+                )
+            } else if (liveMotionFraction > 0.005f) {
+                // Before history builds up, draw live motion bar cleanly inside track
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(AppColors.Sky, AppColors.Amber, AppColors.Emerald)
+                    ),
+                    start = Offset(0f, h - 3f),
+                    end = Offset(w * liveMotionFraction, h - 3f),
+                    strokeWidth = 5f,
+                    cap = StrokeCap.Round
                 )
             }
         }
@@ -490,7 +624,7 @@ private fun SegmentedPresetBar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(34.dp)
+                        .height(33.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .background(
                             if (selected) AppColors.AmberDark else Color.Transparent
@@ -542,8 +676,8 @@ private fun UnifiedTuningCard(
     ) {
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 28.dp) {
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 // 1. Volume Range + Optional Audio Boost (>100%)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -611,7 +745,7 @@ private fun UnifiedTuningCard(
                             onVolumeRangeChange(minV, maxV)
                         },
                         valueRange = 0f..sliderCeiling,
-                        modifier = Modifier.height(28.dp),
+                        modifier = Modifier.height(27.dp),
                         colors = SliderDefaults.colors(
                             thumbColor = if (isOver100) AppColors.Rose else AppColors.Amber,
                             activeTrackColor = if (isOver100) AppColors.Rose else AppColors.Amber,
@@ -625,7 +759,7 @@ private fun UnifiedTuningCard(
                             Locale.US,
                             "Moving %d%% (+%.1f dB)",
                             settings.safeMaxPercent,
-                            (settings.safeMaxPercent - 100) / 10f
+                            (settings.safeMaxPercent - 100) * 0.15f
                         )
                         boostActive -> "Moving (${settings.safeMaxPercent}% / 200% max)"
                         else -> "Moving (${settings.safeMaxPercent}%)"
@@ -649,7 +783,7 @@ private fun UnifiedTuningCard(
                         value = settings.sensitivity,
                         onValueChange = onSensitivityChange,
                         valueRange = 0.05f..1.0f,
-                        modifier = Modifier.height(28.dp),
+                        modifier = Modifier.height(27.dp),
                         colors = SliderDefaults.colors(
                             thumbColor = AppColors.Sky,
                             activeTrackColor = AppColors.Sky,
@@ -679,7 +813,7 @@ private fun UnifiedTuningCard(
                         value = settings.responsiveness,
                         onValueChange = onResponsivenessChange,
                         valueRange = 0.05f..1.0f,
-                        modifier = Modifier.height(28.dp),
+                        modifier = Modifier.height(27.dp),
                         colors = SliderDefaults.colors(
                             thumbColor = AppColors.Sky,
                             activeTrackColor = AppColors.Sky,
@@ -761,10 +895,9 @@ private fun CompactOptionsCard(
         border = BorderStroke(1.dp, AppColors.Border)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Row 1: Bluetooth Auto-Start + Devices button + Switch
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -839,7 +972,6 @@ private fun CompactOptionsCard(
 
             HorizontalDivider(color = AppColors.Border.copy(alpha = 0.7f))
 
-            // Row 2: Two side-by-side compact toggle tiles
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -870,7 +1002,7 @@ private fun CompactTogglePill(
 ) {
     Surface(
         modifier = modifier
-            .height(36.dp)
+            .height(35.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onToggle),
         color = if (checked) AppColors.AmberDark.copy(alpha = 0.65f) else AppColors.SurfaceElevated,
@@ -906,6 +1038,398 @@ private fun CompactTogglePill(
     }
 }
 
+private enum class HistoryWindow(val label: String) {
+    TWO_MIN("2m"),
+    FIFTEEN_MIN("15m"),
+    SHIFT("Shift")
+}
+
+@Composable
+private fun ShiftSpeedHistoryDialog(
+    state: ServiceState,
+    onReset: () -> Unit,
+    onMatchSensitivity: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val history = state.speedHistory
+    var window by remember { mutableStateOf(HistoryWindow.FIFTEEN_MIN) }
+
+    val plotData: List<Float> = when (window) {
+        HistoryWindow.TWO_MIN -> history.recentOneSecBuckets
+        HistoryWindow.FIFTEEN_MIN -> history.shiftBuckets.takeLast(60)
+        HistoryWindow.SHIFT -> history.shiftBuckets
+    }
+
+    val peakTimeLabel = remember(history.sessionPeakTimeMs) {
+        if (history.sessionPeakTimeMs > 0L) {
+            SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(history.sessionPeakTimeMs))
+        } else {
+            "--"
+        }
+    }
+
+    val activeDurationLabel = remember(history.movingSeconds) {
+        val mins = history.movingSeconds / 60L
+        val secs = history.movingSeconds % 60L
+        when {
+            mins >= 60L -> "${mins / 60}h ${mins % 60}m"
+            mins > 0L -> "${mins}m ${secs}s"
+            else -> "${secs}s"
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface,
+        titleContentColor = AppColors.TextPrimary,
+        textContentColor = AppColors.TextSecondary,
+        title = {
+            Column {
+                Text(
+                    text = "Relative Speed Over Time",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.TextPrimary
+                )
+                Text(
+                    text = "Compared against your recorded shift top speed",
+                    fontSize = 11.sp,
+                    color = AppColors.TextSecondary
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // 3 Stat Tiles
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StatBox(
+                        label = "NOW",
+                        value = "${history.relativeToPeakPercent}%",
+                        sub = String.format(Locale.US, "%.2f m/s²", state.rmsAccelMs2),
+                        accent = AppColors.Emerald,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatBox(
+                        label = "SHIFT TOP",
+                        value = String.format(Locale.US, "%.2f", history.sessionPeakMs2),
+                        sub = "at $peakTimeLabel",
+                        accent = AppColors.Amber,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatBox(
+                        label = "MOVING",
+                        value = activeDurationLabel,
+                        sub = "15m ${String.format(Locale.US, "%.2f", history.recentPeakMs2)}",
+                        accent = AppColors.Sky,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Timeframe Selector
+                Surface(
+                    color = AppColors.SurfaceElevated,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, AppColors.Border)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        HistoryWindow.entries.forEach { w ->
+                            val selected = w == window
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) AppColors.AmberDark else Color.Transparent)
+                                    .clickable { window = w },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = w.label,
+                                    color = if (selected) AppColors.Amber else AppColors.TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Timeline Chart
+                ShiftTimelineChart(
+                    samples = plotData,
+                    sessionPeakMs2 = history.sessionPeakMs2,
+                    window = window,
+                    shiftStartTimeMs = history.shiftStartTimeMs
+                )
+
+                // Optional one-tap sensitivity calibration to recorded top speed
+                if (history.sessionPeakMs2 >= 0.40f) {
+                    OutlinedButton(
+                        onClick = { onMatchSensitivity(history.sessionPeakMs2) },
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, AppColors.Sky),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = "Tune Sensitivity to My Top Speed (${String.format(Locale.US, "%.2f", history.sessionPeakMs2)} m/s²)",
+                            color = AppColors.Sky,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onReset) {
+                Text("Reset Peak", color = AppColors.Rose)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Done", color = AppColors.Amber, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun StatBox(
+    label: String,
+    value: String,
+    sub: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = AppColors.SurfaceElevated,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, AppColors.Border)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                color = AppColors.TextSecondary,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp
+            )
+            Text(
+                text = value,
+                color = accent,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1
+            )
+            Text(
+                text = sub,
+                color = AppColors.TextSecondary,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShiftTimelineChart(
+    samples: List<Float>,
+    sessionPeakMs2: Float,
+    window: HistoryWindow,
+    shiftStartTimeMs: Long
+) {
+    val startLabel = when (window) {
+        HistoryWindow.TWO_MIN -> "-2m"
+        HistoryWindow.FIFTEEN_MIN -> "-15m"
+        HistoryWindow.SHIFT -> if (shiftStartTimeMs > 0L) {
+            SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(shiftStartTimeMs))
+        } else {
+            "Start"
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = AppColors.SurfaceElevated,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, AppColors.Border)
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "100% TOP (${String.format(Locale.US, "%.2f", sessionPeakMs2)} m/s²)",
+                    color = AppColors.Amber,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "${samples.size} pts",
+                    color = AppColors.TextSecondary,
+                    fontSize = 10.sp
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(135.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (samples.size < 2 || sessionPeakMs2 < 0.30f) {
+                    Text(
+                        text = "Start MotionVolume and drive to record your relative speed over time.",
+                        color = AppColors.TextSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                } else {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        val scaleMax = max(sessionPeakMs2, 0.5f)
+                        val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+
+                        // 100% TOP line
+                        drawLine(
+                            color = AppColors.Amber.copy(alpha = 0.65f),
+                            start = Offset(0f, 4f),
+                            end = Offset(w, 4f),
+                            strokeWidth = 2f,
+                            pathEffect = dash
+                        )
+                        // 50% line
+                        drawLine(
+                            color = AppColors.Border.copy(alpha = 0.7f),
+                            start = Offset(0f, h * 0.5f),
+                            end = Offset(w, h * 0.5f),
+                            strokeWidth = 1.5f
+                        )
+                        // 0% baseline
+                        drawLine(
+                            color = AppColors.Border,
+                            start = Offset(0f, h - 1f),
+                            end = Offset(w, h - 1f),
+                            strokeWidth = 1.5f
+                        )
+
+                        // Downsample if very long shift (> 180 points) preserving peaks
+                        val displayPts: List<Float> = if (samples.size > 180) {
+                            val stride = samples.size / 180f
+                            List(180) { i ->
+                                val from = (i * stride).toInt().coerceIn(0, samples.lastIndex)
+                                val to = ((i + 1) * stride).toInt().coerceIn(from + 1, samples.size)
+                                var bucketMax = 0f
+                                for (k in from until to) {
+                                    if (samples[k] > bucketMax) bucketMax = samples[k]
+                                }
+                                bucketMax
+                            }
+                        } else {
+                            samples
+                        }
+
+                        val stepX = w / (displayPts.size - 1).coerceAtLeast(1)
+                        val linePath = Path()
+                        val fillPath = Path()
+
+                        var bestIdx = 0
+                        var bestVal = -1f
+                        var bestOffset = Offset.Zero
+                        var lastX = 0f
+
+                        displayPts.forEachIndexed { idx, value ->
+                            val x = idx * stepX
+                            val norm = (value / scaleMax).coerceIn(0f, 1f)
+                            val y = h - 4f - (norm * (h - 10f))
+                            if (idx == 0) {
+                                linePath.moveTo(x, y)
+                                fillPath.moveTo(x, h - 1f)
+                                fillPath.lineTo(x, y)
+                            } else {
+                                linePath.lineTo(x, y)
+                                fillPath.lineTo(x, y)
+                            }
+                            if (value > bestVal) {
+                                bestVal = value
+                                bestIdx = idx
+                                bestOffset = Offset(x, y)
+                            }
+                            lastX = x
+                        }
+                        fillPath.lineTo(lastX, h - 1f)
+                        fillPath.close()
+
+                        drawPath(
+                            path = fillPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    AppColors.Amber.copy(alpha = 0.35f),
+                                    AppColors.Sky.copy(alpha = 0.04f)
+                                )
+                            )
+                        )
+                        drawPath(
+                            path = linePath,
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(AppColors.Sky, AppColors.Amber, AppColors.Emerald)
+                            ),
+                            style = Stroke(width = 3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+
+                        // Highlight peak point in this window
+                        if (bestVal > 0f && bestIdx >= 0) {
+                            drawCircle(
+                                color = AppColors.Amber.copy(alpha = 0.3f),
+                                radius = 10f,
+                                center = bestOffset
+                            )
+                            drawCircle(
+                                color = AppColors.Amber,
+                                radius = 4.5f,
+                                center = bestOffset
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(text = startLabel, color = AppColors.TextSecondary, fontSize = 10.sp)
+                Text(text = "50% mid", color = AppColors.TextSecondary, fontSize = 10.sp)
+                Text(text = "Now", color = AppColors.TextSecondary, fontSize = 10.sp)
+            }
+        }
+    }
+}
+
 @Composable
 private fun AppGuideDialog(onDismiss: () -> Unit) {
     AlertDialog(
@@ -937,9 +1461,9 @@ private fun AppGuideDialog(onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 GuideItem(
-                    title = "Live Meter & Motion (m/s²)",
+                    title = "Live Speed Graph & Top Speed History",
                     accent = AppColors.Emerald,
-                    body = "Shows your current headphone volume, Android volume step, and live linear acceleration / vibration energy. As you roll on the pallet mover, the bar fills and smoothly raises your headphone volume."
+                    body = "Shows your live motion over the last 60 seconds relative to your shift top speed (dashed amber line). Tap the graph or the TOP/MOTION readout to open your 2m, 15m, and full Shift timeline, reset your peak, or one-tap tune Sensitivity to match your top speed."
                 )
                 GuideItem(
                     title = "Presets (Pocket • Mounted • Smooth)",
@@ -954,7 +1478,7 @@ private fun AppGuideDialog(onDismiss: () -> Unit) {
                 GuideItem(
                     title = "+Boost (Amplify Up to 200%)",
                     accent = AppColors.Rose,
-                    body = "Optional software amplifier (like VLC) using Android's LoudnessEnhancer / DynamicsProcessing soft-limiter. When ON, the Volume Range extends up to 200% (+10 dB). Hardware volume ramps to 100% first, then boost engages smoothly above 100% and turns off automatically when stopped or disconnected. Use cautiously to protect your hearing and avoid distortion."
+                    body = "Optional software amplifier (up to +15 dB) that attaches to both your music app's audio session (Spotify, YouTube Music, podcasts) and the system output mix. Tip: Start MotionVolume before pressing Play (or pause/resume playback once) so your player registers its audio session. Some Bluetooth headsets with Absolute Volume may still limit software boost."
                 )
                 GuideItem(
                     title = "Motion Sensitivity",
@@ -972,14 +1496,9 @@ private fun AppGuideDialog(onDismiss: () -> Unit) {
                     body = "Automatically starts MotionVolume when your Bluetooth headphones connect (and can auto-stop when they disconnect). Tap Devices to pick specific paired headsets or open Battery settings for silent background launch."
                 )
                 GuideItem(
-                    title = "Headphones Only",
+                    title = "Headphones Only & Pocket Wake",
                     accent = AppColors.Amber,
-                    body = "Safety guard that pauses adjustment whenever headphones are disconnected so your phone speaker never blasts unexpectedly."
-                )
-                GuideItem(
-                    title = "Pocket Wake",
-                    accent = AppColors.Amber,
-                    body = "Keeps the accelerometer active while your screen is locked in your pocket. Automatically releases when stopped or when headphones disconnect."
+                    body = "• Headphones Only pauses adjustment when headphones disconnect so your phone speaker never blasts.\n• Pocket Wake keeps the accelerometer running with the screen locked (released automatically when stopped or disconnected)."
                 )
                 GuideItem(
                     title = "Quick Settings Tile",

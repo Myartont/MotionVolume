@@ -77,11 +77,14 @@ data class ServiceState(
     val rmsAccelMs2: Float = 0f,          // Filtered linear acceleration RMS (m/s^2)
     val currentVolumeIndex: Int = 0,
     val maxVolumeIndex: Int = 15,
-    val currentBoostMb: Int = 0,          // Active LoudnessEnhancer boost in millibels (0..1000)
+    val currentBoostMb: Int = 0,          // Active boost in millibels (0..1500)
     val boostSupported: Boolean = true,
+    val boostSessionCount: Int = 0,
     val targetVolumePercent: Int = 35,
     val headphoneStatus: HeadphoneStatus = HeadphoneStatus(),
-    val usingLinearSensor: Boolean = true
+    val usingLinearSensor: Boolean = true,
+    val speedHistory: com.motionvolume.app.engine.SpeedHistorySnapshot =
+        com.motionvolume.app.engine.SpeedHistorySnapshot()
 ) {
     val currentVolumePercent: Int
         get() = if (maxVolumeIndex > 0) {
@@ -90,7 +93,7 @@ data class ServiceState(
 
     val effectiveVolumePercent: Int
         get() = if (currentBoostMb > 0) {
-            (100 + (currentBoostMb / 10)).coerceIn(100, AppSettings.MAX_BOOST_PERCENT)
+            (100 + (currentBoostMb / 15f).toInt()).coerceIn(100, AppSettings.MAX_BOOST_PERCENT)
         } else {
             currentVolumePercent
         }

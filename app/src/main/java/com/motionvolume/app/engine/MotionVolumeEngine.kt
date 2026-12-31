@@ -198,9 +198,9 @@ class MotionVolumeEngine {
             }
         }
 
-        // 7. Software audio boost (>100% -> 0..1000 mB) only engages once hardware volume is at 100%
-        val hardwareAtMax = nextIndex >= safeMaxIdx
-        val desiredBoostMb = if (settings.audioBoostEnabled && hardwareAtMax && targetPercentFloat > 100f) {
+        // 7. Software audio boost (>100% -> 0..1500 mB / +15 dB) engages smoothly above 100%
+        // Do not block on exact maxStreamIndex in case Android Safe Media Volume caps silent writes
+        val desiredBoostMb = if (settings.audioBoostEnabled && targetPercentFloat > 100f) {
             ((targetPercentFloat - 100f) * MB_PER_PERCENT)
                 .roundToInt()
                 .coerceIn(0, MAX_BOOST_MB)
@@ -289,9 +289,9 @@ class MotionVolumeEngine {
         private const val STEP_HYSTERESIS = 0.65f
         private const val MIN_VOLUME_STEP_INTERVAL_MS = 140L
 
-        private const val MAX_BOOST_MB = 1000
-        private const val MB_PER_PERCENT = 10f
-        private const val BOOST_STEP_HYSTERESIS_MB = 25
+        const val MAX_BOOST_MB = 1500
+        private const val MB_PER_PERCENT = 15f
+        private const val BOOST_STEP_HYSTERESIS_MB = 30
         private const val MIN_BOOST_UPDATE_INTERVAL_MS = 80L
     }
 }
